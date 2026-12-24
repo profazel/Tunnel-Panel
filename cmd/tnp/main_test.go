@@ -50,6 +50,23 @@ func TestGlobalFlagsAreAcceptedOnEitherSideOfTheSubcommand(t *testing.T) {
 	}
 }
 
+func TestUpdateVersionFlagSurvivesGlobalFlagParsing(t *testing.T) {
+	a := newApp()
+	command, rest, err := a.parseGlobals([]string{"update", "--yes", "--version", "v0.2.28"})
+	if err != nil {
+		t.Fatalf("parsing: %v", err)
+	}
+	if command != "update" {
+		t.Fatalf("command = %q, want update", command)
+	}
+	if !a.assumeYes {
+		t.Fatal("--yes was not recognized")
+	}
+	if len(rest) != 2 || rest[0] != "--version" || rest[1] != "v0.2.28" {
+		t.Fatalf("update arguments = %v, want [--version v0.2.28]", rest)
+	}
+}
+
 // A bare `tnp --json` would open the menu, which has no machine-readable form.
 // Something parsing the output would see a hang rather than an error.
 func TestJsonWithNoSubcommandIsRefused(t *testing.T) {

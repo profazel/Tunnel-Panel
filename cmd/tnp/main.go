@@ -53,6 +53,8 @@ func (a *app) parseGlobals(args []string) (command string, rest []string, err er
 		case "--version":
 			if command == "" {
 				command = "version"
+			} else {
+				rest = append(rest, args[i])
 			}
 		case "--json":
 			a.jsonOut = true
