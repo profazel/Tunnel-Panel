@@ -118,6 +118,8 @@ bash <(curl -Ls https://raw.githubusercontent.com/profazel/Tunnel-Panel/alfa/scr
 ```
 
 After that, both the panel's update button and `tnp update` use this repository's releases.
+The panel update button downloads and runs the installer in a transient systemd unit directly;
+it does not depend on the version or argument parser of the installed `tnp` binary.
 
 <details>
 <summary><strong>Unattended installation, every flag, and the exit codes</strong></summary>

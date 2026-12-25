@@ -474,9 +474,9 @@ func run() error {
 
 	// Whether a newer panel exists, and installing it from the panel itself.
 	// The checker keeps its answer for as long as the interval setting says;
-	// the applier runs the same `tnp update` an operator would run from a
-	// shell, in a transient unit so that the restart in the middle of an
-	// update does not kill the update.
+	// the applier runs the installer directly in a transient unit, so neither
+	// the restart nor an older installed CLI can interrupt the update.
+	releaseBase, installerURL := update.InstalledSources()
 	updates := &api.Updates{
 		Checker: update.NewChecker(update.CheckerDeps{
 			CurrentVersion: version, Settings: store, Log: log,
@@ -484,7 +484,9 @@ func run() error {
 		Applier: update.NewApplier(update.ApplierDeps{
 			CurrentVersion: version,
 			DataDir:        cfg.DataDir,
-			CLIBin:         lookupBinary("tnp", "/usr/local/bin/tnp"),
+			InstallerURL:   installerURL,
+			ReleaseBase:    releaseBase,
+			BashBin:        lookupBinary("bash", "/bin/bash"),
 			SystemdRunBin:  lookupBinary("systemd-run", "/usr/bin/systemd-run"),
 			SystemctlBin:   cfg.SystemctlBin,
 			JournalctlBin:  lookupBinary("journalctl", "/usr/bin/journalctl"),

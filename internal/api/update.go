@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/drs/gre-panel/internal/i18n"
 	"github.com/drs/gre-panel/internal/model"
@@ -110,8 +111,15 @@ func (s *Server) handleUpdateStart(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, CodeConflict,
 				i18n.T(r.Context(), "An update is already running. Watch this one rather than starting a second."),
 				"", nil)
+		case errors.Is(err, update.ErrInstallerUnavailable):
+			writeError(w, http.StatusServiceUnavailable, CodeUnavailable,
+				i18n.T(r.Context(), "The update installer could not be downloaded or verified: %s",
+					strings.TrimPrefix(err.Error(), update.ErrInstallerUnavailable.Error()+": ")), "", nil)
+		case errors.Is(err, update.ErrInvalidTarget):
+			writeError(w, http.StatusUnprocessableEntity, CodeValidationFailed,
+				i18n.T(r.Context(), "%q is not a version this panel can install", req.Version), "version", nil)
 		default:
-			writeError(w, http.StatusUnprocessableEntity, CodeValidationFailed, err.Error(), "version", nil)
+			writeError(w, http.StatusInternalServerError, CodeInternal, err.Error(), "", nil)
 		}
 		return
 	}

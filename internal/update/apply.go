@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -47,6 +50,8 @@ const UnitName = "gre-panel-update"
 // button disabled forever.
 const maxRun = 20 * time.Minute
 
+const maxInstallerSize = 4 << 20
+
 // logTailLines is how much of the installer's output is carried back to the
 // browser. Enough to show what failed, not so much that the status endpoint
 // becomes a log viewer.
@@ -83,8 +88,13 @@ type ApplierDeps struct {
 	// DataDir holds the state file and the installer log. It is the one
 	// directory the panel's unit is allowed to write to.
 	DataDir string
-	// CLIBin is the tnp binary that fronts the installer.
-	CLIBin string
+	// InstallerURL and ReleaseBase come from the installer's recorded source.
+	// The panel launches the installer directly so an outdated CLI cannot
+	// block an in-panel update.
+	InstallerURL string
+	ReleaseBase  string
+	BashBin      string
+	HTTPClient   *http.Client
 	// SystemdRunBin launches the installer outside this service. Empty means
 	// this host has no systemd-run, and updating from the panel is not offered.
 	SystemdRunBin string
@@ -106,27 +116,27 @@ type ApplierDeps struct {
 
 // Applier starts an update and reports on the one it started.
 //
-// It does not install anything itself. It launches `tnp update` in a transient
-// systemd service, which is the only way this can work at all: the installer
-// restarts gre-panel.service, and anything the panel forked would be a child in
-// the panel's own cgroup, killed by that restart halfway through writing a
-// binary. A transient unit belongs to systemd, not to the panel, so it survives
-// the restart of the service that asked for it. The panel's own sandbox is the
-// second reason — ProtectSystem=full makes /usr read-only for this process and
-// everything under it, and the installer's whole job is writing to /usr/local.
+// The installer runs in a transient systemd service, not as a child of the
+// panel: systemd kills the panel's cgroup during its restart, halfway through
+// the installer's work. The installer script is staged in the panel's writable
+// data directory, while the transient unit can write the binaries under
+// /usr/local that the panel's own ProtectSystem=full sandbox cannot.
 type Applier struct {
-	current    string
-	statePath  string
-	logPath    string
-	cli        string
-	systemdRun string
-	systemctl  string
-	journalctl string
-	underSysd  bool
-	runner     exec.Runner
-	log        *slog.Logger
-	now        func() time.Time
-	euid       func() int
+	current      string
+	statePath    string
+	logPath      string
+	installerURL string
+	releaseBase  string
+	bash         string
+	httpClient   *http.Client
+	systemdRun   string
+	systemctl    string
+	journalctl   string
+	underSysd    bool
+	runner       exec.Runner
+	log          *slog.Logger
+	now          func() time.Time
+	euid         func() int
 
 	// mu serialises the read-modify-write of the state file. Two operators
 	// pressing the button at the same moment must not produce two installers.
@@ -150,18 +160,21 @@ func NewApplier(d ApplierDeps) *Applier {
 		euid = os.Geteuid
 	}
 	return &Applier{
-		current:    d.CurrentVersion,
-		statePath:  filepath.Join(d.DataDir, "update-state.json"),
-		logPath:    filepath.Join(d.DataDir, "update.log"),
-		cli:        d.CLIBin,
-		systemdRun: d.SystemdRunBin,
-		systemctl:  d.SystemctlBin,
-		journalctl: d.JournalctlBin,
-		underSysd:  d.UnderSystemd,
-		runner:     d.Runner,
-		log:        log,
-		now:        now,
-		euid:       euid,
+		current:      d.CurrentVersion,
+		statePath:    filepath.Join(d.DataDir, "update-state.json"),
+		logPath:      filepath.Join(d.DataDir, "update.log"),
+		installerURL: d.InstallerURL,
+		releaseBase:  d.ReleaseBase,
+		bash:         d.BashBin,
+		httpClient:   d.HTTPClient,
+		systemdRun:   d.SystemdRunBin,
+		systemctl:    d.SystemctlBin,
+		journalctl:   d.JournalctlBin,
+		underSysd:    d.UnderSystemd,
+		runner:       d.Runner,
+		log:          log,
+		now:          now,
+		euid:         euid,
 	}
 }
 
@@ -181,8 +194,7 @@ func (e *Unavailable) Error() string { return e.Reason }
 
 // Available reports whether the button can be offered, and why not when it
 // cannot. Every reason here is a real installation: a development panel run
-// from a checkout, a container with no systemd, an install whose CLI was
-// removed.
+// from a checkout, a container with no systemd, or an incomplete installation.
 func (a *Applier) Available() error {
 	switch {
 	case !a.underSysd:
@@ -191,8 +203,12 @@ func (a *Applier) Available() error {
 		return &Unavailable{i18n.N("This instance cannot run commands, so it cannot start an update.")}
 	case a.systemdRun == "":
 		return &Unavailable{i18n.N("systemd-run was not found on this host, and the update has to run outside the panel's own service to survive the restart in the middle of it.")}
-	case a.cli == "" || !fileExists(a.cli):
-		return &Unavailable{i18n.N("The tnp command-line tool is not installed, and it is what runs the installer. Reinstall it, or update the panel from a shell.")}
+	case !validInstallerURL(a.installerURL):
+		return &Unavailable{i18n.N("The panel's update installer URL is missing or invalid.")}
+	case !validReleaseBase(a.releaseBase):
+		return &Unavailable{i18n.N("The panel's update release source is missing or invalid.")}
+	case a.bash == "" || !fileExists(a.bash):
+		return &Unavailable{i18n.N("bash is not installed, so the panel cannot run its update installer.")}
 	case a.euid() != 0:
 		return &Unavailable{i18n.N("The panel is not running as root, so it cannot install a new version.")}
 	}
@@ -209,10 +225,37 @@ func (a *Applier) Start(ctx context.Context, version, startedBy string) (State, 
 		return State{}, err
 	}
 
+	target := strings.TrimSpace(version)
+	if target == "" {
+		target = "latest"
+	}
+	if !validTarget(target) {
+		return State{}, fmt.Errorf("%w: %q is not a version this panel can install",
+			ErrInvalidTarget, version)
+	}
+
+	a.mu.Lock()
+	stored, err := a.read()
+	if err != nil {
+		a.mu.Unlock()
+		return State{}, i18n.Errorf(ctx, "reading the update state: %w", err)
+	}
+	if current := a.resolve(ctx, stored); current.Running() {
+		a.mu.Unlock()
+		return current, ErrUpdateRunning
+	}
+	a.mu.Unlock()
+
+	installerTemp, err := a.downloadInstaller(ctx)
+	if err != nil {
+		return State{}, err
+	}
+	defer os.Remove(installerTemp) //nolint:errcheck // temporary script is best-effort cleanup
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	stored, err := a.read()
+	stored, err = a.read()
 	if err != nil {
 		return State{}, i18n.Errorf(ctx, "reading the update state: %w", err)
 	}
@@ -220,19 +263,18 @@ func (a *Applier) Start(ctx context.Context, version, startedBy string) (State, 
 		return current, ErrUpdateRunning
 	}
 
-	target := strings.TrimSpace(version)
-	if target == "" {
-		target = "latest"
-	}
-	if !validTarget(target) {
-		return State{}, i18n.Errorf(ctx, "%q is not a version this panel can install", version)
-	}
-
+	installerPath := filepath.Join(filepath.Dir(a.statePath), "update-installer.sh")
 	// A previous run left its unit loaded on purpose, so its result could be
 	// read after the restart. It has been read by now; clearing it is what
 	// makes the unit name free for this run.
 	a.clearUnit(ctx)
 	a.truncateLog()
+	if err := os.Rename(installerTemp, installerPath); err != nil {
+		return State{}, i18n.Errorf(ctx, "staging the update installer: %w", err)
+	}
+	if err := syncStateDir(filepath.Dir(installerPath)); err != nil {
+		return State{}, i18n.Errorf(ctx, "syncing the update installer directory: %w", err)
+	}
 
 	state := State{
 		Stage: StageRunning, TargetVersion: target, FromVersion: a.current,
@@ -241,16 +283,103 @@ func (a *Applier) Start(ctx context.Context, version, startedBy string) (State, 
 	// Written before the launch rather than after it. The installer restarts
 	// this process, and a state file written afterwards can lose that race and
 	// leave a panel that has just been replaced with no record of why.
-	a.write(state)
+	if err := a.write(state); err != nil {
+		return State{}, i18n.Errorf(ctx, "recording the update state: %w", err)
+	}
 
-	if err := a.launch(ctx, target); err != nil {
+	if err := a.launch(ctx, target, installerPath); err != nil {
 		state.Stage = StageFailed
 		state.FinishedAt = a.stamp()
 		state.Error = err.Error()
-		a.write(state)
+		if saveErr := a.write(state); saveErr != nil {
+			err = errors.Join(err, i18n.Errorf(ctx, "recording the update state: %w", saveErr))
+		}
 		return a.withLog(ctx, state), err
 	}
 	return a.withLog(ctx, state), nil
+}
+
+// ErrInvalidTarget marks the only client input error returned by Start.
+var ErrInvalidTarget = errors.New("invalid update target")
+
+// ErrInstallerUnavailable marks failures retrieving or validating the
+// installer, which are external update-source failures rather than bad input.
+var ErrInstallerUnavailable = errors.New("update installer unavailable")
+
+func validInstallerURL(raw string) bool {
+	u, err := url.ParseRequestURI(strings.TrimSpace(raw))
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") &&
+		u.Hostname() != "" && u.User == nil
+}
+
+func validReleaseBase(raw string) bool {
+	u, err := url.ParseRequestURI(strings.TrimSpace(raw))
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") &&
+		u.Hostname() != "" && u.User == nil
+}
+
+func (a *Applier) downloadInstaller(ctx context.Context) (string, error) {
+	if !validInstallerURL(a.installerURL) {
+		return "", &Unavailable{i18n.N("The panel's update installer URL is missing or invalid.")}
+	}
+
+	client := a.httpClient
+	if client == nil {
+		client = &http.Client{Timeout: 60 * time.Second}
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, a.installerURL, nil)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrInstallerUnavailable, err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		var requestErr *url.Error
+		if errors.As(err, &requestErr) {
+			err = requestErr.Err
+		}
+		a.log.Warn("downloading the update installer failed", "error", err)
+		return "", fmt.Errorf("%w: downloading the installer failed: %v", ErrInstallerUnavailable, err)
+	}
+	defer resp.Body.Close() //nolint:errcheck // read-only
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("%w: installer host answered HTTP %d", ErrInstallerUnavailable, resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxInstallerSize+1))
+	if err != nil {
+		return "", fmt.Errorf("%w: reading the installer: %v", ErrInstallerUnavailable, err)
+	}
+	if len(body) > maxInstallerSize {
+		return "", fmt.Errorf("%w: installer is larger than %d bytes", ErrInstallerUnavailable, maxInstallerSize)
+	}
+	if !strings.HasPrefix(strings.TrimSpace(string(body)), "#!") {
+		return "", fmt.Errorf("%w: installer response is not a shell script", ErrInstallerUnavailable)
+	}
+
+	file, err := os.CreateTemp(filepath.Dir(a.statePath), ".update-installer-*.sh")
+	if err != nil {
+		return "", i18n.Errorf(ctx, "creating the update installer file: %w", err)
+	}
+	defer file.Close() //nolint:errcheck // closed explicitly below
+	if _, err := file.Write(body); err != nil {
+		_ = os.Remove(file.Name())
+		return "", i18n.Errorf(ctx, "writing the update installer file: %w", err)
+	}
+	if err := file.Chmod(0o700); err != nil {
+		_ = os.Remove(file.Name())
+		return "", i18n.Errorf(ctx, "setting update installer permissions: %w", err)
+	}
+	if err := file.Sync(); err != nil {
+		_ = os.Remove(file.Name())
+		return "", i18n.Errorf(ctx, "syncing the update installer file: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(file.Name())
+		return "", i18n.Errorf(ctx, "closing the update installer file: %w", err)
+	}
+	return file.Name(), nil
 }
 
 // validTarget accepts "latest" and release tags, and nothing else. The value
@@ -271,8 +400,8 @@ func validTarget(target string) bool {
 // the only evidence there is. Redirecting a transient unit's output to a file
 // needs systemd 240; on anything older the properties are refused, so the run
 // is retried without them and the journal is read instead.
-func (a *Applier) launch(ctx context.Context, target string) error {
-	argv := append(a.systemdRunArgs(true), a.installArgs(target)...)
+func (a *Applier) launch(ctx context.Context, target, installerPath string) error {
+	argv := append(a.systemdRunArgs(true), a.installArgs(target, installerPath)...)
 	if _, err := a.runner.Run(ctx, argv); err == nil {
 		return nil
 	} else {
@@ -281,7 +410,7 @@ func (a *Applier) launch(ctx context.Context, target string) error {
 	}
 
 	a.clearUnit(ctx)
-	argv = append(a.systemdRunArgs(false), a.installArgs(target)...)
+	argv = append(a.systemdRunArgs(false), a.installArgs(target, installerPath)...)
 	if _, err := a.runner.Run(ctx, argv); err != nil {
 		return i18n.Errorf(ctx, "the update could not be started: %w", err)
 	}
@@ -308,10 +437,12 @@ func (a *Applier) systemdRunArgs(redirect bool) []string {
 	return argv
 }
 
-// installArgs is the command the transient unit runs: the same one an operator
-// would type. --yes because there is nobody at a terminal to answer a prompt.
-func (a *Applier) installArgs(target string) []string {
-	return []string{a.cli, "update", "--yes", "--version", target}
+// installArgs runs the installer directly. It deliberately does not invoke
+// tnp: the installed CLI can be older than the panel and may not understand
+// the version flag this panel needs to pass.
+func (a *Applier) installArgs(target, installerPath string) []string {
+	return []string{a.bash, installerPath, "--upgrade", "--yes",
+		"--version", target, "--release-base", a.releaseBase, "--installer-url", a.installerURL}
 }
 
 // State reports the current run, resolving one that was still open.
@@ -397,7 +528,9 @@ func (a *Applier) finish(state State, stage Stage, reason string) State {
 	if stage == StageSucceeded {
 		state.Error = ""
 	}
-	a.write(state)
+	if err := a.write(state); err != nil {
+		a.log.Warn("the update state could not be recorded", "path", a.statePath, "error", err)
+	}
 	return state
 }
 
@@ -547,16 +680,15 @@ func (a *Applier) read() (State, error) {
 // synced, renamed over the target, and the directory entry is flushed. A crash
 // at any point leaves either the old state or the new one, never a truncated
 // record that read would have to guess at.
-func (a *Applier) write(state State) {
+func (a *Applier) write(state State) error {
 	body, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
-		return
+		return fmt.Errorf("encoding update state: %w", err)
 	}
 	dir := filepath.Dir(a.statePath)
 	temp, err := os.CreateTemp(dir, filepath.Base(a.statePath)+".tmp-*")
 	if err != nil {
-		a.log.Warn("the update state could not be recorded", "path", a.statePath, "error", err)
-		return
+		return fmt.Errorf("creating temporary state file: %w", err)
 	}
 	tempPath := temp.Name()
 	installed := false
@@ -568,30 +700,29 @@ func (a *Applier) write(state State) {
 		_ = os.Remove(tempPath)
 	}()
 
-	if _, err := temp.Write(append(body, '\n')); err != nil {
-		a.log.Warn("the update state could not be recorded", "path", a.statePath, "error", err)
-		return
+	record := append(body, '\n')
+	if n, err := temp.Write(record); err != nil {
+		return fmt.Errorf("writing state file: %w", err)
+	} else if n != len(record) {
+		return io.ErrShortWrite
 	}
 	if err := temp.Chmod(0o600); err != nil {
-		a.log.Warn("the update state's permissions could not be set", "path", a.statePath, "error", err)
-		return
+		return fmt.Errorf("setting state file permissions: %w", err)
 	}
 	if err := temp.Sync(); err != nil {
-		a.log.Warn("the update state could not be synced", "path", a.statePath, "error", err)
-		return
+		return fmt.Errorf("syncing state file: %w", err)
 	}
 	if err := temp.Close(); err != nil {
-		a.log.Warn("the update state could not be recorded", "path", a.statePath, "error", err)
-		return
+		return fmt.Errorf("closing state file: %w", err)
 	}
 	if err := os.Rename(tempPath, a.statePath); err != nil {
-		a.log.Warn("the update state could not be installed", "path", a.statePath, "error", err)
-		return
+		return fmt.Errorf("installing state file: %w", err)
 	}
 	installed = true
 	if err := syncStateDir(dir); err != nil {
-		a.log.Warn("the update state's directory could not be synced", "path", dir, "error", err)
+		return fmt.Errorf("syncing state directory: %w", err)
 	}
+	return nil
 }
 
 // syncStateDir flushes the directory entry that names the renamed state file.

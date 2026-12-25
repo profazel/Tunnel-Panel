@@ -3,9 +3,12 @@ package update
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -62,6 +65,29 @@ func TestDefaultInstallerURLTracksLiveAlfaBranch(t *testing.T) {
 	const want = "https://raw.githubusercontent.com/profazel/Tunnel-Panel/alfa/scripts/install.sh"
 	if DefaultInstallerURL != want {
 		t.Fatalf("DefaultInstallerURL = %q, want live alfa URL %q", DefaultInstallerURL, want)
+	}
+}
+
+func TestInstalledSourcesMigrateLocalAndOldSourcesButKeepCustomMirrors(t *testing.T) {
+	tests := []struct {
+		name, base, installer, wantBase, wantInstaller string
+	}{
+		{"defaults", "", "", DefaultReleaseBase, DefaultInstallerURL},
+		{"offline bundle", "/srv/bundle/dist/release", "file:///srv/bundle/install.sh",
+			DefaultReleaseBase, DefaultInstallerURL},
+		{"old fork", "https://github.com/AirShark/Tunnel-Panel/releases/download", "https://example.invalid/install.sh",
+			DefaultReleaseBase, DefaultInstallerURL},
+		{"custom mirror", "https://mirror.example/releases", "https://mirror.example/install.sh",
+			"https://mirror.example/releases", "https://mirror.example/install.sh"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			base, installer := NormalizeSources(test.base, test.installer)
+			if base != test.wantBase || installer != test.wantInstaller {
+				t.Fatalf("sources = (%q, %q), want (%q, %q)",
+					base, installer, test.wantBase, test.wantInstaller)
+			}
+		})
 	}
 }
 
@@ -338,12 +364,14 @@ func TestADevelopmentBuildIsToldWhyItIsNotOffered(t *testing.T) {
 func newApplier(t *testing.T, runner exec.Runner, adjust func(*ApplierDeps)) (*Applier, string) {
 	t.Helper()
 	dir := t.TempDir()
-	cli := filepath.Join(dir, "tnp")
-	if err := os.WriteFile(cli, []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatalf("writing the fake CLI: %v", err)
-	}
+	installerSource := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("#!/usr/bin/env bash\n"))
+	}))
+	t.Cleanup(installerSource.Close)
 	deps := ApplierDeps{
-		CurrentVersion: "v0.1.5", DataDir: dir, CLIBin: cli,
+		CurrentVersion: "v0.1.5", DataDir: dir,
+		InstallerURL: installerSource.URL, ReleaseBase: DefaultReleaseBase,
+		BashBin: "/bin/bash", HTTPClient: installerSource.Client(),
 		SystemdRunBin: "/usr/bin/systemd-run", SystemctlBin: "/usr/bin/systemctl",
 		JournalctlBin: "/usr/bin/journalctl", UnderSystemd: true,
 		Runner: runner, Euid: func() int { return 0 },
@@ -355,8 +383,9 @@ func newApplier(t *testing.T, runner exec.Runner, adjust func(*ApplierDeps)) (*A
 }
 
 // The install must not be a child of the panel: the installer restarts
-// gre-panel.service, and systemd kills the whole cgroup when it does. This is
-// the assertion that keeps the launch in a transient unit of its own.
+// gre-panel.service, and systemd kills the whole cgroup when it does. It also
+// must not depend on the installed tnp version, which may have the parser bug
+// this update is intended to repair.
 func TestTheInstallerRunsInATransientUnitOutsideThePanel(t *testing.T) {
 	runner := exec.NewFakeRunner()
 	applier, dir := newApplier(t, runner, nil)
@@ -384,11 +413,25 @@ func TestTheInstallerRunsInATransientUnitOutsideThePanel(t *testing.T) {
 		// ends, and the panel it restarted comes back with no way to find out
 		// whether the update worked.
 		"--remain-after-exit",
-		"tnp update --yes --version v0.2.29",
+		"/bin/bash",
+		"update-installer.sh --upgrade --yes --version v0.2.29",
+		"--release-base " + DefaultReleaseBase,
+		"--installer-url " + applier.installerURL,
 	} {
 		if !strings.Contains(launch, want) {
 			t.Errorf("the launch is missing %q:\n  %s", want, launch)
 		}
+	}
+	if strings.Contains(launch, "tnp update") {
+		t.Fatalf("update still depends on the installed CLI: %s", launch)
+	}
+	installer, err := os.ReadFile(filepath.Join(dir, "update-installer.sh"))
+	if err != nil || string(installer) != "#!/usr/bin/env bash\n" {
+		t.Fatalf("the validated installer was not staged for the transient unit: %q, %v", installer, err)
+	}
+	info, err := os.Stat(filepath.Join(dir, "update-installer.sh"))
+	if err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("staged installer permissions = %v, %v; want 0700", info, err)
 	}
 
 	// The record has to be on disk before the restart, because the process that
@@ -404,6 +447,82 @@ func TestTheInstallerRunsInATransientUnitOutsideThePanel(t *testing.T) {
 	if stored.Stage != StageRunning || stored.TargetVersion != "v0.2.29" ||
 		stored.FromVersion != "v0.1.5" || stored.StartedBy != "admin" {
 		t.Errorf("the stored state does not describe the run: %+v", stored)
+	}
+}
+
+func TestAnInvalidInstallerResponseNeverStartsAnUpdate(t *testing.T) {
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("<html>temporary proxy error</html>"))
+	}))
+	defer source.Close()
+
+	runner := exec.NewFakeRunner()
+	applier, _ := newApplier(t, runner, func(d *ApplierDeps) {
+		d.InstallerURL = source.URL
+		d.HTTPClient = source.Client()
+	})
+	if _, err := applier.Start(context.Background(), "v0.2.30", "admin"); !errors.Is(err, ErrInstallerUnavailable) {
+		t.Fatalf("Start() error = %v, want installer-source failure", err)
+	}
+	for _, line := range runner.CommandLines() {
+		if strings.Contains(line, "systemd-run") {
+			t.Fatalf("invalid installer response was passed to systemd: %s", line)
+		}
+	}
+	if state := applier.State(context.Background()); state.Stage != StageIdle {
+		t.Fatalf("invalid installer response left update state %q", state.Stage)
+	}
+}
+
+func TestTransientInstallerReceivesThePinnedVersionArguments(t *testing.T) {
+	dir := t.TempDir()
+	argsPath := filepath.Join(dir, "args.txt")
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, "#!/bin/bash\nprintf '%%s\\n' \"$@\" > %s\n", argsPath)
+	}))
+	defer source.Close()
+
+	runner := exec.NewFakeRunner()
+	runner.Handler = func(argv []string) (exec.Result, error) {
+		if !strings.Contains(argv[0], "systemd-run") {
+			return exec.Result{}, nil
+		}
+		command := -1
+		for i, arg := range argv {
+			if arg == "/bin/bash" {
+				command = i
+				break
+			}
+		}
+		if command < 0 {
+			return exec.Result{}, errors.New("systemd-run command has no bash installer")
+		}
+		out, err := osexec.Command(argv[command], argv[command+1:]...).CombinedOutput()
+		return exec.Result{Stdout: string(out)}, err
+	}
+	applier := NewApplier(ApplierDeps{
+		CurrentVersion: "v0.2.30", DataDir: dir,
+		InstallerURL: source.URL, ReleaseBase: DefaultReleaseBase,
+		BashBin: "/bin/bash", HTTPClient: source.Client(),
+		SystemdRunBin: "/usr/bin/systemd-run", SystemctlBin: "/usr/bin/systemctl",
+		JournalctlBin: "/usr/bin/journalctl", UnderSystemd: true,
+		Runner: runner, Euid: func() int { return 0 },
+	})
+	if _, err := applier.Start(context.Background(), "v0.2.31", "admin"); err != nil {
+		t.Fatalf("starting the update failed: %v", err)
+	}
+
+	got, err := os.ReadFile(argsPath)
+	if err != nil {
+		t.Fatalf("the transient command did not execute the installer: %v", err)
+	}
+	want := strings.Join([]string{
+		"--upgrade", "--yes", "--version", "v0.2.31",
+		"--release-base", DefaultReleaseBase,
+		"--installer-url", source.URL,
+	}, "\n") + "\n"
+	if string(got) != want {
+		t.Fatalf("installer args = %q, want %q", got, want)
 	}
 }
 
@@ -543,7 +662,7 @@ func TestAVanishedUnitIsResolvedFromTheRunningVersion(t *testing.T) {
 	// The panel that comes back is a different build, which is what an update
 	// is. A fresh applier is what that process would construct.
 	restarted := NewApplier(ApplierDeps{
-		CurrentVersion: "v0.2.0", DataDir: dir, CLIBin: filepath.Join(dir, "tnp"),
+		CurrentVersion: "v0.2.0", DataDir: dir,
 		SystemdRunBin: "/usr/bin/systemd-run", SystemctlBin: "/usr/bin/systemctl",
 		UnderSystemd: true, Runner: runner, Euid: func() int { return 0 },
 	})
@@ -585,7 +704,9 @@ func TestWhatCannotUpdateSaysWhy(t *testing.T) {
 	}{
 		{"not under systemd", func(d *ApplierDeps) { d.UnderSystemd = false }, "systemd"},
 		{"no systemd-run", func(d *ApplierDeps) { d.SystemdRunBin = "" }, "systemd-run"},
-		{"no CLI", func(d *ApplierDeps) { d.CLIBin = "/nonexistent/tnp" }, "tnp"},
+		{"no installer source", func(d *ApplierDeps) { d.InstallerURL = "" }, "installer url"},
+		{"invalid release source", func(d *ApplierDeps) { d.ReleaseBase = "not-a-url" }, "release source"},
+		{"no bash", func(d *ApplierDeps) { d.BashBin = "" }, "bash"},
 		{"not root", func(d *ApplierDeps) { d.Euid = func() int { return 1000 } }, "root"},
 	}
 	for _, c := range cases {

@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -26,16 +24,19 @@ func updateHarness(t *testing.T, tag string, adjust func(*update.ApplierDeps)) (
 	}))
 	t.Cleanup(releases.Close)
 
+	installerSource := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("#!/usr/bin/env bash\n"))
+	}))
+	t.Cleanup(installerSource.Close)
+
 	dir := t.TempDir()
-	cli := filepath.Join(dir, "tnp")
-	if err := os.WriteFile(cli, []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatalf("writing the fake CLI: %v", err)
-	}
 	installer := exec.NewFakeRunner()
 
 	h := newHarnessWith(t, testWebPath, func(d *Deps) {
 		applierDeps := update.ApplierDeps{
-			CurrentVersion: "v0.1.5", DataDir: dir, CLIBin: cli,
+			CurrentVersion: "v0.1.5", DataDir: dir,
+			InstallerURL: installerSource.URL, ReleaseBase: update.DefaultReleaseBase,
+			BashBin: "/bin/bash", HTTPClient: installerSource.Client(),
 			SystemdRunBin: "/usr/bin/systemd-run", SystemctlBin: "/usr/bin/systemctl",
 			UnderSystemd: true, Runner: installer, Euid: func() int { return 0 },
 		}
@@ -88,7 +89,7 @@ func TestTheUpdateStatusReportsWhatIsRunningAndWhatIsServed(t *testing.T) {
 		t.Errorf("the release was not carried back whole: %+v", latest)
 	}
 	if status["can_apply"] != true {
-		t.Errorf("can_apply = %v with a working systemd and CLI: %v", status["can_apply"], status["reason"])
+		t.Errorf("can_apply = %v with a working systemd and installer: %v", status["can_apply"], status["reason"])
 	}
 
 	// And the cheap read answers the same thing without asking again.
@@ -119,7 +120,8 @@ func TestStartingAnUpdateLaunchesTheInstallerAndRecordsIt(t *testing.T) {
 
 	launched := false
 	for _, line := range installer.CommandLines() {
-		if strings.Contains(line, "systemd-run") && strings.Contains(line, "tnp update") {
+		if strings.Contains(line, "systemd-run") && strings.Contains(line, "/bin/bash") &&
+			strings.Contains(line, "--version v0.2.0") && !strings.Contains(line, "tnp update") {
 			launched = true
 		}
 	}
@@ -189,6 +191,30 @@ func TestOnlyAVersionTagCanBeInstalled(t *testing.T) {
 	resp, body := c.request(http.MethodPost, api+"/system/update", map[string]string{"version": "main"})
 	if resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("installing %q = %d, want 422\nbody: %s", "main", resp.StatusCode, body)
+	}
+}
+
+func TestInstallerSourceFailureIsNotReportedAsInvalidVersion(t *testing.T) {
+	brokenInstaller := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "installer temporarily unavailable", http.StatusServiceUnavailable)
+	}))
+	defer brokenInstaller.Close()
+
+	h, _ := updateHarness(t, "v0.2.0", func(d *update.ApplierDeps) {
+		d.InstallerURL = brokenInstaller.URL
+		d.HTTPClient = brokenInstaller.Client()
+	})
+	c, api := session(t, h)
+
+	resp, body := c.request(http.MethodPost, api+"/system/update", map[string]string{"version": "v0.2.0"})
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("POST /system/update = %d, want 503\nbody: %s", resp.StatusCode, body)
+	}
+	if code := decodeErrorBody(t, body).Error.Code; code != CodeUnavailable {
+		t.Fatalf("error code = %q, want %q\nbody: %s", code, CodeUnavailable, body)
+	}
+	if strings.Contains(string(body), "version") {
+		t.Errorf("installer-source failure was incorrectly attached to the version field: %s", body)
 	}
 }
 

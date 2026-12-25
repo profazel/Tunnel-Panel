@@ -166,7 +166,7 @@ func NewChecker(d CheckerDeps) *Checker {
 
 	base := d.ReleaseBase
 	if base == "" {
-		base = installedReleaseBase()
+		base, _ = InstalledSources()
 	}
 	repo := repositoryOf(base)
 	api := d.APIURL
@@ -182,6 +182,49 @@ func NewChecker(d CheckerDeps) *Checker {
 	}
 }
 
+// InstalledSources reads the sources recorded by the installer. Local bundle
+// paths only contain the release that shipped with the bundle, so updates
+// reach the configured remote release and installer sources instead.
+func InstalledSources() (releaseBase, installerURL string) {
+	get := config.EnvFileGetenv(CLIEnvPath, nil)
+	rawBase := strings.TrimSpace(get("GRE_PANEL_RELEASE_BASE"))
+	rawInstaller := strings.TrimSpace(get("GRE_PANEL_INSTALLER_URL"))
+	return NormalizeSources(rawBase, rawInstaller)
+}
+
+// NormalizeSources applies the same source migrations to a configured release
+// base and installer URL, whether they came from the panel or the CLI.
+func NormalizeSources(rawBase, rawInstaller string) (releaseBase, installerURL string) {
+	releaseBase = NormalizeReleaseBase(rawBase)
+	installerURL = rawInstaller
+	if isLocalReleaseBase(rawBase) || releaseBase != rawBase ||
+		installerURL == "" || isPinnedLegacyInstallerURL(installerURL) {
+		installerURL = DefaultInstallerURL
+	}
+	if rawBase == "" || isLocalReleaseBase(rawBase) {
+		releaseBase = DefaultReleaseBase
+	}
+	return releaseBase, installerURL
+}
+
+func isPinnedLegacyInstallerURL(raw string) bool {
+	const prefix = "https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/"
+	const suffix = "/scripts/install.sh"
+	if !strings.HasPrefix(raw, prefix) || !strings.HasSuffix(raw, suffix) {
+		return false
+	}
+	revision := strings.TrimSuffix(strings.TrimPrefix(raw, prefix), suffix)
+	if len(revision) != 40 {
+		return false
+	}
+	for _, char := range revision {
+		if !strings.ContainsRune("0123456789abcdef", char) {
+			return false
+		}
+	}
+	return true
+}
+
 // installedReleaseBase reads what the installer recorded about itself.
 //
 // An offline bundle records a directory on this host, which only ever holds the
@@ -190,12 +233,8 @@ func NewChecker(d CheckerDeps) *Checker {
 // a base to the real release host, and this agrees with it, so the version the
 // check offers is the version the install would fetch.
 func installedReleaseBase() string {
-	get := config.EnvFileGetenv(CLIEnvPath, nil)
-	base := strings.TrimSpace(get("GRE_PANEL_RELEASE_BASE"))
-	if base == "" || isLocalReleaseBase(base) {
-		return DefaultReleaseBase
-	}
-	return NormalizeReleaseBase(base)
+	base, _ := InstalledSources()
+	return base
 }
 
 // NormalizeReleaseBase moves installations recorded against an older upstream

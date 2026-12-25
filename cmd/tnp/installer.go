@@ -50,24 +50,6 @@ func reinstallReleaseBase(base string) string {
 	return base
 }
 
-func isPinnedForkInstallerURL(raw string) bool {
-	const prefix = "https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/"
-	const suffix = "/scripts/install.sh"
-	if !strings.HasPrefix(raw, prefix) || !strings.HasSuffix(raw, suffix) {
-		return false
-	}
-	revision := strings.TrimSuffix(strings.TrimPrefix(raw, prefix), suffix)
-	if len(revision) != 40 {
-		return false
-	}
-	for _, char := range revision {
-		if !strings.ContainsRune("0123456789abcdef", char) {
-			return false
-		}
-	}
-	return true
-}
-
 func readInstallerConfig() installerConfig {
 	out := installerConfig{ReleaseBase: DefaultReleaseBase, InstallerURL: DefaultInstallerURL}
 	file, err := loadEnvFile(cliEnvFile)
@@ -87,13 +69,7 @@ func readInstallerConfig() installerConfig {
 }
 
 func migrateInstallerConfig(out installerConfig) installerConfig {
-	releaseBase := update.NormalizeReleaseBase(out.ReleaseBase)
-	if releaseBase != out.ReleaseBase ||
-		out.InstallerURL == update.DefaultInstallerURL ||
-		isPinnedForkInstallerURL(out.InstallerURL) {
-		out.ReleaseBase = releaseBase
-		out.InstallerURL = DefaultInstallerURL
-	}
+	out.ReleaseBase, out.InstallerURL = update.NormalizeSources(out.ReleaseBase, out.InstallerURL)
 	return out
 }
 

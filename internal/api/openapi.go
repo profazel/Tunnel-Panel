@@ -111,9 +111,9 @@ var routeDescriptions = map[string]routeSummary{
 	"POST /api/v1/system/update/check": {"Ask the release host now",
 		"The explicit check, which waits for the answer rather than serving the cached one.", "system"},
 	"POST /api/v1/system/update": {"Install a newer panel",
-		"Runs the installer in a transient systemd unit, so the restart of the panel in the middle " +
-			"of it does not kill the update. The response is sent before that restart; progress is " +
-			"read back from GET /system/update, which survives it.", "system"},
+		"Downloads and runs the installer directly in a transient systemd unit, without relying on " +
+			"the installed CLI. The panel restart in the middle does not kill the update. The response " +
+			"is sent before that restart; progress is read back from GET /system/update, which survives it.", "system"},
 
 	"GET /api/v1/audit": {"The audit log", "Every mutating request with its actor, client address and the exact operations performed. Secrets are redacted.", "audit"},
 
