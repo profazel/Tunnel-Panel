@@ -21,6 +21,7 @@ import (
 	"github.com/drs/gre-panel/internal/config"
 	"github.com/drs/gre-panel/internal/db"
 	"github.com/drs/gre-panel/internal/diag"
+	"github.com/drs/gre-panel/internal/exec"
 	"github.com/drs/gre-panel/internal/i18n"
 	"github.com/drs/gre-panel/internal/link"
 	"github.com/drs/gre-panel/internal/metrics"
@@ -100,6 +101,10 @@ type Deps struct {
 	// without it the update endpoints report the feature as unavailable, which
 	// is the honest answer for a server built without the plumbing.
 	Updates *Updates
+	// SystemctlRunner manages the panel's own unit settings. Keeping it
+	// injectable means service-control endpoints can be tested without
+	// modifying the host running the test suite.
+	SystemctlRunner exec.Runner
 	// Notifications delivers Telegram messages. Optional: without it the test
 	// endpoint reports the feature as unavailable rather than disappearing.
 	Notifications *telegram.Notifier
@@ -162,6 +167,7 @@ type Server struct {
 	diag                   *diag.Service
 	persist                *persist.Store
 	updates                *Updates
+	systemctlRunner        exec.Runner
 	notifications          *telegram.Notifier
 	ruleBackend            rules.Detection
 	started                time.Time
@@ -273,6 +279,7 @@ func New(d Deps) (*Server, error) {
 		diag:                   d.Diag,
 		persist:                d.Persist,
 		updates:                d.Updates,
+		systemctlRunner:        d.SystemctlRunner,
 		notifications:          d.Notifications,
 		ruleBackend:            d.RuleBackend,
 		started:                time.Now(),
@@ -369,6 +376,9 @@ func (s *Server) buildRouter() http.Handler {
 
 				r.Get("/system/info", s.handleSystemInfo)
 				r.Get("/system/capabilities", s.handleCapabilities)
+				r.Get("/system/service", s.handleGetSystemService)
+				r.Post("/system/service/restart", s.handleRestartSystemService)
+				r.Put("/system/service/autostart", s.handleSetSystemAutostart)
 				r.Get("/system/interfaces", s.handleInterfaces)
 				r.Get("/system/routes", s.handleRoutes)
 

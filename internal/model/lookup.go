@@ -225,7 +225,8 @@ const (
 	// what happens next is this process being stopped: an entry written after
 	// the fact may never be written at all, and "which version did we jump from,
 	// and who asked for it" is the first question after a bad upgrade.
-	AuditActionPanelUpdate int64 = 260
+	AuditActionPanelUpdate         int64 = 260
+	AuditActionPanelServiceControl int64 = 270
 )
 
 // tunnelTypeKinds maps a TunnelType identifier to the name the kernel and
@@ -476,6 +477,7 @@ func LookupTables() []LookupTable {
 			{AuditActionDatabaseDownload, "DatabaseDownload"},
 			{AuditActionDatabaseRestore, "DatabaseRestore"},
 			{AuditActionPanelUpdate, "PanelUpdate"},
+			{AuditActionPanelServiceControl, "PanelServiceControl"},
 		}},
 	}
 }

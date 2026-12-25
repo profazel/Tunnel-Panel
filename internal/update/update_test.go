@@ -138,11 +138,11 @@ func TestPrereleasesOrderTheWaySemverOrdersThem(t *testing.T) {
 func TestTheRepositoryFollowsTheReleaseBase(t *testing.T) {
 	cases := map[string]string{
 		DefaultReleaseBase: "profazel/Tunnel-Panel",
-		"https://github.com/drs/gre-panel/releases/download":          "profazel/Tunnel-Panel",
-		"https://github.com/Shellgate/Tunnel-Panel/releases/download": "profazel/Tunnel-Panel",
-		"https://github.com/AirShark/Tunnel-Panel/releases/download":  "profazel/Tunnel-Panel",
+		"https://github.com/drs/gre-panel/releases/download":            "profazel/Tunnel-Panel",
+		"https://github.com/Shellgate/Tunnel-Panel/releases/download":   "profazel/Tunnel-Panel",
+		"https://github.com/AirShark/Tunnel-Panel/releases/download":    "profazel/Tunnel-Panel",
 		"https://github.com/sageparadax/Tunnel-Panel/releases/download": "profazel/Tunnel-Panel",
-		"https://github.com/someone/their-fork/releases/download":     "someone/their-fork",
+		"https://github.com/someone/their-fork/releases/download":       "someone/their-fork",
 		// Not a GitHub URL, and an offline bundle's local directory: neither
 		// names a repository, and the default is the only place left to ask.
 		"https://mirror.example.com/panel": "profazel/Tunnel-Panel",
@@ -361,7 +361,7 @@ func TestTheInstallerRunsInATransientUnitOutsideThePanel(t *testing.T) {
 	runner := exec.NewFakeRunner()
 	applier, dir := newApplier(t, runner, nil)
 
-	state, err := applier.Start(context.Background(), "v0.2.0", "admin")
+	state, err := applier.Start(context.Background(), "v0.2.29", "admin")
 	if err != nil {
 		t.Fatalf("starting the update failed: %v", err)
 	}
@@ -384,7 +384,7 @@ func TestTheInstallerRunsInATransientUnitOutsideThePanel(t *testing.T) {
 		// ends, and the panel it restarted comes back with no way to find out
 		// whether the update worked.
 		"--remain-after-exit",
-		"tnp update --yes --version v0.2.0",
+		"tnp update --yes --version v0.2.29",
 	} {
 		if !strings.Contains(launch, want) {
 			t.Errorf("the launch is missing %q:\n  %s", want, launch)
@@ -401,7 +401,7 @@ func TestTheInstallerRunsInATransientUnitOutsideThePanel(t *testing.T) {
 	if err := json.Unmarshal(body, &stored); err != nil {
 		t.Fatalf("the state file is not readable: %v", err)
 	}
-	if stored.Stage != StageRunning || stored.TargetVersion != "v0.2.0" ||
+	if stored.Stage != StageRunning || stored.TargetVersion != "v0.2.29" ||
 		stored.FromVersion != "v0.1.5" || stored.StartedBy != "admin" {
 		t.Errorf("the stored state does not describe the run: %+v", stored)
 	}

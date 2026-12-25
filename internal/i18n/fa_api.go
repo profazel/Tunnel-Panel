@@ -28,13 +28,21 @@ func init() {
 		"This request is missing a valid CSRF token. Send the value of the %s cookie in the %s header.": "این درخواست توکن CSRF معتبری ندارد. مقدار کوکی %s را در سرایند %s بفرستید.",
 
 		// internal/api/router.go, static.go, sse.go
-		"No such endpoint.":                                    "چنین نقطه پایانی‌ای وجود ندارد.",
-		"That method is not allowed on this endpoint.":         "این متد روی این نقطه پایانی مجاز نیست.",
-		"Tunnel management is not available on this instance.": "مدیریت تونل در این نمونه از پنل در دسترس نیست.",
-		"Interface listing is not available on this instance.": "فهرست رابط‌ها در این نمونه از پنل در دسترس نیست.",
-		"Route listing is not available on this instance.":     "فهرست مسیرها در این نمونه از پنل در دسترس نیست.",
-		"That method is not allowed here.":                     "این متد اینجا مجاز نیست.",
-		"This connection cannot carry a live stream.":          "این اتصال نمی‌تواند جریان زنده را حمل کند.",
+		"No such endpoint.":                                                                    "چنین نقطه پایانی‌ای وجود ندارد.",
+		"That method is not allowed on this endpoint.":                                         "این متد روی این نقطه پایانی مجاز نیست.",
+		"Panel service controls require a systemd-managed installation.":                       "کنترل سرویس پنل به نصب مدیریت‌شده با systemd نیاز دارد.",
+		"The %s systemd unit is %s.":                                                           "وضعیت واحد systemd به نام %s برابر %s است.",
+		"The panel is restarting. Its managed tunnel and forwarding services are not stopped.": "پنل دوباره راه‌اندازی می‌شود. سرویس‌های تونل و فورواردینگِ مدیریت‌شده متوقف نمی‌شوند.",
+		"reading the panel service state: %w":                                                  "خواندن وضعیت سرویس پنل: %w",
+		"systemctl returned no LoadState for %s":                                               "systemctl برای %s مقدار LoadState برنگرداند",
+		"systemctl %s %s failed: %w":                                                           "اجرای systemctl %s %s ناموفق بود: %w",
+		"the autostart change ran but could not be verified: %w":                               "تغییر شروع خودکار انجام شد اما تأیید آن ممکن نشد: %w",
+		"after requesting autostart %s, systemd reports %q":                                    "پس از درخواست شروع خودکار %s، systemd مقدار %q را گزارش می‌کند",
+		"Tunnel management is not available on this instance.":                                 "مدیریت تونل در این نمونه از پنل در دسترس نیست.",
+		"Interface listing is not available on this instance.":                                 "فهرست رابط‌ها در این نمونه از پنل در دسترس نیست.",
+		"Route listing is not available on this instance.":                                     "فهرست مسیرها در این نمونه از پنل در دسترس نیست.",
+		"That method is not allowed here.":                                                     "این متد اینجا مجاز نیست.",
+		"This connection cannot carry a live stream.":                                          "این اتصال نمی‌تواند جریان زنده را حمل کند.",
 
 		// internal/api/domain_errors.go
 		"This change cannot be made to the running interface. Confirm that it may be deleted and rebuilt, which briefly interrupts the tunnel.": "این تغییر روی رابطِ در حال کار انجام‌شدنی نیست. تأیید کنید که می‌توان آن را حذف کرد و از نو ساخت؛ این کار تونل را برای مدتی کوتاه قطع می‌کند.",

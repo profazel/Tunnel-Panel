@@ -167,6 +167,8 @@ func (a *app) dispatch(ctx context.Context, command string, args []string) int {
 		return a.restoreFrom(ctx, path)
 	case "restart":
 		return a.cmdRestart(ctx, args)
+	case "set-autostart":
+		return a.cmdSetAutostart(ctx, args)
 	case "logs":
 		return a.cmdLogs(ctx, args)
 	case "update":
@@ -436,6 +438,21 @@ func (a *app) cmdRestart(ctx context.Context, args []string) int {
 	return exitOK
 }
 
+func (a *app) cmdSetAutostart(ctx context.Context, args []string) int {
+	if len(args) != 1 || (args[0] != "on" && args[0] != "off") {
+		a.sayf("usage: tnp set-autostart <on|off>")
+		return exitUsage
+	}
+	enabled := args[0] == "on"
+	if err := setServiceAutostart(ctx, enabled); err != nil {
+		a.failf("%v", err)
+		return exitFailed
+	}
+	a.sayf("Panel autostart at boot: %s. The current service was not stopped.",
+		pick(enabled, "enabled", "disabled"))
+	return exitOK
+}
+
 func (a *app) cmdLogs(ctx context.Context, args []string) int {
 	lines := 50
 	seenLines := false
@@ -465,18 +482,9 @@ func (a *app) cmdLogs(ctx context.Context, args []string) int {
 }
 
 func (a *app) cmdUpdate(ctx context.Context, args []string) int {
-	wantVersion := ""
-	for i := 0; i < len(args); i++ {
-		if args[i] == "--version" && i+1 < len(args) && wantVersion == "" {
-			i++
-			wantVersion = args[i]
-			if wantVersion == "" || strings.HasPrefix(wantVersion, "-") {
-				a.sayf("tnp update: --version needs a release tag")
-				return exitUsage
-			}
-			continue
-		}
-		a.sayf("tnp update: unexpected argument %q", args[i])
+	wantVersion, err := parseUpdateVersion(args)
+	if err != nil {
+		a.sayf("%v", err)
 		a.sayf("usage: tnp update [--version <tag>]")
 		return exitUsage
 	}
@@ -485,6 +493,25 @@ func (a *app) cmdUpdate(ctx context.Context, args []string) int {
 		return exitFailed
 	}
 	return a.cmdStatus(ctx)
+}
+
+func parseUpdateVersion(args []string) (string, error) {
+	wantVersion := ""
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--version" {
+			if i+1 >= len(args) || wantVersion != "" {
+				return "", fmt.Errorf("tnp update: --version needs a release tag")
+			}
+			i++
+			wantVersion = args[i]
+			if wantVersion == "" || strings.HasPrefix(wantVersion, "-") {
+				return "", fmt.Errorf("tnp update: --version needs a release tag")
+			}
+			continue
+		}
+		return "", fmt.Errorf("tnp update: unexpected argument %q", args[i])
+	}
+	return wantVersion, nil
 }
 
 func (a *app) cmdReinstall(ctx context.Context, args []string) int {
@@ -629,6 +656,7 @@ func (a *app) usage() {
 
 	b.WriteString(head("Install and remove"))
 	b.WriteString(cmd("tnp restart", "restart the service and wait for it to answer"))
+	b.WriteString(cmd("tnp set-autostart <on|off>", "control whether the service starts at boot"))
 	b.WriteString(cmd("tnp update [--version <tag>]", "install what the release host is serving"))
 	b.WriteString(cmd("tnp reinstall", "re-apply the current version, repairing the unit"))
 	b.WriteString(cmd("tnp uninstall --panel", "remove the panel, keeping this CLI"))

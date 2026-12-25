@@ -516,6 +516,7 @@ func run() error {
 		Diag:            diagService,
 		Persist:         persistStore,
 		Updates:         updates,
+		SystemctlRunner: runner,
 		Notifications:   notifier,
 		RuleBackend:     ruleBackend,
 		RouteGuard:      routeGuard,

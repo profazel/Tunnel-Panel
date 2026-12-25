@@ -175,6 +175,17 @@ export interface SystemInfo {
   started_at: string
 }
 
+export interface SystemService {
+  installed: boolean
+  active: boolean
+  active_state: string
+  autostart: boolean
+  unit_file_state: string
+  can_restart: boolean
+  can_set_autostart: boolean
+  reason?: string
+}
+
 export interface Capabilities {
   iproute2_version?: string
   tunnel_types: {

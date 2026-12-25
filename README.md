@@ -416,6 +416,8 @@ tnp status          # service, port, web path, database, tunnels
 tnp url             # where the panel is, including the web path
 tnp update          # update to the latest release, keeping everything
 tnp restart         # restart the service
+tnp set-autostart on  # start the panel automatically at boot
+tnp set-autostart off # do not start it automatically at boot; does not stop it now
 tnp logs -n 200     # the last lines of the journal
 tnp set-port 8443   # change the port, with a bind test first
 tnp set-web-path …  # change the secret prefix

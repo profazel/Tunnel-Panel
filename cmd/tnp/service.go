@@ -85,6 +85,26 @@ func restartService(ctx context.Context) error {
 	return nil
 }
 
+func setServiceAutostart(ctx context.Context, enabled bool) error {
+	action, expected := "disable", "disabled"
+	if enabled {
+		action, expected = "enable", "enabled"
+	}
+	out, err := systemctl(ctx, action, serviceName)
+	if err != nil {
+		return fmt.Errorf("systemctl %s %s failed: %w\n%s", action, serviceName, err, out)
+	}
+
+	state, err := systemctl(ctx, "is-enabled", serviceName)
+	if state != expected && !(enabled && strings.HasPrefix(state, "enabled")) {
+		if err != nil {
+			return fmt.Errorf("could not verify %s autostart: %w\n%s", serviceName, err, state)
+		}
+		return fmt.Errorf("could not verify %s autostart: systemd reports %q", serviceName, state)
+	}
+	return nil
+}
+
 // journalTail returns the last lines of the unit's log, for a failure message
 // that says what actually went wrong rather than telling the operator to go and
 // look.

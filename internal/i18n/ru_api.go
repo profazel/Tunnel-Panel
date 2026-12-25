@@ -23,13 +23,21 @@ func init() {
 		"This request is missing a valid CSRF token. Send the value of the %s cookie in the %s header.": "В этом запросе отсутствует действительный CSRF-токен. Отправьте значение cookie %s в заголовке %s.",
 
 		// internal/api/router.go, static.go, sse.go
-		"No such endpoint.":                                    "Такой конечной точки нет.",
-		"That method is not allowed on this endpoint.":         "Этот метод не разрешён на этой конечной точке.",
-		"Tunnel management is not available on this instance.": "Управление туннелями недоступно на этом экземпляре.",
-		"Interface listing is not available on this instance.": "Перечисление интерфейсов недоступно на этом экземпляре.",
-		"Route listing is not available on this instance.":     "Перечисление маршрутов недоступно на этом экземпляре.",
-		"That method is not allowed here.":                     "Этот метод здесь не разрешён.",
-		"This connection cannot carry a live stream.":          "Это соединение не может нести живой поток.",
+		"No such endpoint.":                                                                    "Такой конечной точки нет.",
+		"That method is not allowed on this endpoint.":                                         "Этот метод не разрешён на этой конечной точке.",
+		"Panel service controls require a systemd-managed installation.":                       "Для управления службой панели требуется установка под управлением systemd.",
+		"The %s systemd unit is %s.":                                                           "Состояние юнита systemd %s: %s.",
+		"The panel is restarting. Its managed tunnel and forwarding services are not stopped.": "Панель перезапускается. Управляемые службы туннелей и пересылки не останавливаются.",
+		"reading the panel service state: %w":                                                  "чтение состояния службы панели: %w",
+		"systemctl returned no LoadState for %s":                                               "systemctl не вернул LoadState для %s",
+		"systemctl %s %s failed: %w":                                                           "systemctl %s %s завершился с ошибкой: %w",
+		"the autostart change ran but could not be verified: %w":                               "изменение автозапуска выполнено, но его не удалось проверить: %w",
+		"after requesting autostart %s, systemd reports %q":                                    "после запроса автозапуска %s systemd сообщает %q",
+		"Tunnel management is not available on this instance.":                                 "Управление туннелями недоступно на этом экземпляре.",
+		"Interface listing is not available on this instance.":                                 "Перечисление интерфейсов недоступно на этом экземпляре.",
+		"Route listing is not available on this instance.":                                     "Перечисление маршрутов недоступно на этом экземпляре.",
+		"That method is not allowed here.":                                                     "Этот метод здесь не разрешён.",
+		"This connection cannot carry a live stream.":                                          "Это соединение не может нести живой поток.",
 
 		// internal/api/domain_errors.go
 		"This change cannot be made to the running interface. Confirm that it may be deleted and rebuilt, which briefly interrupts the tunnel.": "Это изменение нельзя внести в работающий интерфейс. Подтвердите, что его можно удалить и пересоздать — это кратко прервёт туннель.",

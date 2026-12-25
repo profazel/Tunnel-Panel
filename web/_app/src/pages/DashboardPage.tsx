@@ -24,6 +24,7 @@ import { TrafficCard } from '@/components/dashboard/TrafficCard'
 import { RoutesStrip } from '@/components/dashboard/RoutesStrip'
 import { SmartAdvisorCard } from '@/components/dashboard/SmartAdvisorCard'
 import { LoginActivityCard } from '@/components/auth/LoginActivityCard'
+import { PanelServiceCard } from '@/components/dashboard/PanelServiceCard'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 
 type MonitorContext = ReturnType<typeof useMonitorSummary>
@@ -73,6 +74,7 @@ export default function DashboardPage() {
   return (
     <div className="space-y-4 sm:space-y-5">
       <SystemStrip />
+      <PanelServiceCard />
 
       {/* Absent unless something actually disagrees, so it means something
           when it appears. The machine itself always leads. */}

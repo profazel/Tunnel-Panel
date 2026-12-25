@@ -115,6 +115,8 @@ func menuItems() []menuItem {
 
 		{"Restart Panel", true,
 			func(ctx context.Context, a *app) int { return a.dispatch(ctx, "restart", nil) }},
+		{"Automatic Startup", false,
+			func(ctx context.Context, a *app) int { return a.menuAutostart(ctx) }},
 		{"View Logs", false,
 			func(ctx context.Context, a *app) int { return a.dispatch(ctx, "logs", []string{"-n", "50"}) }},
 
@@ -127,6 +129,24 @@ func menuItems() []menuItem {
 		{"Uninstall CLI", false,
 			func(ctx context.Context, a *app) int { return a.dispatch(ctx, "uninstall", []string{"--cli"}) }},
 	}
+}
+
+func (a *app) menuAutostart(ctx context.Context) int {
+	report, err := a.status(ctx)
+	if err != nil {
+		a.failf("%v", err)
+		return exitFailed
+	}
+	defaultChoice := "off"
+	if strings.HasPrefix(report.Service.Enabled, "enabled") {
+		defaultChoice = "on"
+	}
+	choice, err := a.prompt(ctx, "Start panel automatically at boot (on or off)", defaultChoice)
+	if err != nil {
+		a.failf("%v", err)
+		return exitUsage
+	}
+	return a.dispatch(ctx, "set-autostart", []string{strings.ToLower(strings.TrimSpace(choice))})
 }
 
 func (a *app) menuHTTPAccess(ctx context.Context) int {

@@ -85,8 +85,14 @@ var routeDescriptions = map[string]routeSummary{
 
 	"GET /api/v1/system/info":         {"Build, runtime and resolved paths", "", "system"},
 	"GET /api/v1/system/capabilities": {"What this kernel and build can do", "Per tunnel type and per persistence backend, probed live.", "system"},
-	"GET /api/v1/system/interfaces":   {"Every interface on the host", "Classified physical, tunnel, loopback or other.", "system"},
-	"GET /api/v1/system/routes":       {"The routing table", "", "system"},
+	"GET /api/v1/system/service": {"Panel service status",
+		"Reports whether the panel service is active and starts at boot, and which controls are available.", "system"},
+	"POST /api/v1/system/service/restart": {"Restart the panel service",
+		"Gracefully stops the panel after the response is sent; systemd starts it again. Tunnel and forwarding services are not stopped.", "system"},
+	"PUT /api/v1/system/service/autostart": {"Set panel startup at boot",
+		"Enables or disables the panel unit at boot without stopping or starting its current process.", "system"},
+	"GET /api/v1/system/interfaces": {"Every interface on the host", "Classified physical, tunnel, loopback or other.", "system"},
+	"GET /api/v1/system/routes":     {"The routing table", "", "system"},
 	"GET /api/v1/system/address": {"Where the panel is served",
 		"The active scheme, port, web path and TLS certificate paths, where address values came from, " +
 			"whether HTTP is enabled, the active TLS certificate's expiration time and remaining days, and whether the configured " +

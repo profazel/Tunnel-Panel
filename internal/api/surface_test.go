@@ -92,6 +92,9 @@ var specifiedEndpoints = []string{
 	// System
 	"GET /api/v1/system/info",
 	"GET /api/v1/system/capabilities",
+	"GET /api/v1/system/service",
+	"POST /api/v1/system/service/restart",
+	"PUT /api/v1/system/service/autostart",
 	"GET /api/v1/system/interfaces",
 	"GET /api/v1/system/routes",
 	"GET /api/v1/system/health",

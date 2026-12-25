@@ -52,7 +52,7 @@ func TestGlobalFlagsAreAcceptedOnEitherSideOfTheSubcommand(t *testing.T) {
 
 func TestUpdateVersionFlagSurvivesGlobalFlagParsing(t *testing.T) {
 	a := newApp()
-	command, rest, err := a.parseGlobals([]string{"update", "--yes", "--version", "v0.2.28"})
+	command, rest, err := a.parseGlobals([]string{"update", "--yes", "--version", "v0.2.29"})
 	if err != nil {
 		t.Fatalf("parsing: %v", err)
 	}
@@ -62,8 +62,22 @@ func TestUpdateVersionFlagSurvivesGlobalFlagParsing(t *testing.T) {
 	if !a.assumeYes {
 		t.Fatal("--yes was not recognized")
 	}
-	if len(rest) != 2 || rest[0] != "--version" || rest[1] != "v0.2.28" {
-		t.Fatalf("update arguments = %v, want [--version v0.2.28]", rest)
+	if len(rest) != 2 || rest[0] != "--version" || rest[1] != "v0.2.29" {
+		t.Fatalf("update arguments = %v, want [--version v0.2.29]", rest)
+	}
+	version, err := parseUpdateVersion(rest)
+	if err != nil || version != "v0.2.29" {
+		t.Fatalf("update version = %q, err = %v; want v0.2.29", version, err)
+	}
+}
+
+func TestSetAutostartRequiresExplicitOnOrOff(t *testing.T) {
+	for _, args := range [][]string{{}, {"yes"}, {"on", "now"}, {"--enable"}} {
+		output := &bytes.Buffer{}
+		a := &app{out: output, err: output}
+		if got := a.cmdSetAutostart(context.Background(), args); got != exitUsage {
+			t.Errorf("cmdSetAutostart(%v) = %d, want usage error", args, got)
+		}
 	}
 }
 
@@ -104,7 +118,7 @@ func TestEveryMenuOptionIsAlsoASubcommand(t *testing.T) {
 	subcommands := []string{
 		"status", "url", "set-port", "set-web-path", "set-http-access", "set-https", "set-public-host",
 		"settings", "set-username", "reset-password",
-		"restart", "logs", "update", "reinstall", "uninstall",
+		"restart", "set-autostart", "logs", "update", "reinstall", "uninstall",
 	}
 	for _, name := range subcommands {
 		if !strings.Contains(help, "tnp "+name) {
